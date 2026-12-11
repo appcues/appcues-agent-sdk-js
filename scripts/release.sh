@@ -91,7 +91,7 @@ npm publish "${publishFlags[@]}" ||
   fail "npm publish failed. Nothing was pushed; git reset --hard origin/main drops the release commit."
 
 git push --quiet origin main ||
-  fail "$newVersion is on npm, but the push to main failed. To finish without publishing again: git push origin main (after git pull --rebase origin main if main moved), then gh release create $newVersion --target \"\$(git rev-parse HEAD)\" --title $newVersion --notes '<the $newVersion notes from CHANGELOG.md>'."
+  fail "$newVersion is on npm, but the push to main failed. Don't publish again: push commit $(git rev-parse HEAD) to main and make the GitHub release $newVersion on that commit${releaseFlags[*]:+ (a prerelease)}, with its notes from CHANGELOG.md."
 
 # gh makes the tag on the commit just pushed, and the release with the changelog notes.
 notesFile=$(mktemp)
