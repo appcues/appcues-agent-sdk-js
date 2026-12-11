@@ -22,10 +22,9 @@ if [ $# -eq 0 ]; then
 fi
 newVersion="${1#v}"
 
-# npm: logged in, and a member of the Appcues org.
+# npm: logged in. Listing the org's members needs an org admin, so publish rights are checked by
+# npm publish itself.
 npmUser=$(npm whoami 2>/dev/null) || fail "You aren't logged in to npm. Run: npm login"
-npm org ls appcues 2>/dev/null | grep -qw -- "$npmUser" ||
-  fail "Your npm user $npmUser isn't a member of the appcues npm organization."
 
 # gh: installed and logged in.
 command -v gh >/dev/null 2>&1 || fail "The GitHub CLI is required: brew install gh"
@@ -78,19 +77,26 @@ NEW_VERSION="$newVersion" node -e '
 npm run --silent check:version
 
 git commit --quiet -am "Release $newVersion"
-git push --quiet origin main
 
-# gh makes the tag on the commit just pushed, and the release with the changelog notes.
-notesFile=$(mktemp)
-trap 'rm -f "$notesFile"' EXIT
-echo "$notes" >"$notesFile"
 releaseFlags=()
 publishFlags=(--access public)
 if [ "$prerelease" = true ]; then
   releaseFlags+=(--prerelease)
   publishFlags+=(--tag next)
 fi
+
+# Publish before the push and the release, so an account that can't publish leaves only a local
+# commit.
+npm publish "${publishFlags[@]}" ||
+  fail "npm publish failed. Nothing was pushed; git reset --hard origin/main drops the release commit."
+
+git push --quiet origin main ||
+  fail "$newVersion is on npm, but the push to main failed. Don't publish again: push commit $(git rev-parse HEAD) to main and make the GitHub release $newVersion on that commit${releaseFlags[*]:+ (a prerelease)}, with its notes from CHANGELOG.md."
+
+# gh makes the tag on the commit just pushed, and the release with the changelog notes.
+notesFile=$(mktemp)
+trap 'rm -f "$notesFile"' EXIT
+echo "$notes" >"$notesFile"
 gh release create "$newVersion" --target "$(git rev-parse HEAD)" --title "$newVersion" --notes-file "$notesFile" ${releaseFlags[@]+"${releaseFlags[@]}"}
 
-npm publish "${publishFlags[@]}"
 echo "Released $newVersion."

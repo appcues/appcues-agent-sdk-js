@@ -41,4 +41,4 @@ Releases are made from your machine with `scripts/release.sh`. You need to be lo
 ./scripts/release.sh 0.2.0
 ```
 
-After you confirm, it runs the tests, sets the version in `package.json` and `src/version.ts` (the User-Agent), moves the **Unreleased** notes under the version, commits and pushes that to `main`, creates the GitHub release and tag `0.2.0` with those notes, and publishes to npm. A version like `0.2.0-rc.1` is marked a prerelease and published under npm's `next` tag. Until the first release, `package.json` says `0.0.0`, so the first one is `./scripts/release.sh 0.1.0`.
+After you confirm, it runs the tests, sets the version in `package.json` and `src/version.ts` (the User-Agent), moves the **Unreleased** notes under the version, commits that, publishes to npm, then pushes the commit to `main` and creates the GitHub release and tag `0.2.0` with those notes. If the publish fails, nothing is pushed. A version like `0.2.0-rc.1` is marked a prerelease and published under npm's `next` tag. Until the first release, `package.json` says `0.0.0`, so the first one is `./scripts/release.sh 0.1.0`.
