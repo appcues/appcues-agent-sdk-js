@@ -1,0 +1,85 @@
+{
+  "name": "@appcues/agent-sdk",
+  "version": "0.0.0",
+  "description": "Appcues agent SDK for customer chat agents",
+  "license": "MIT",
+  "author": "Appcues",
+  "homepage": "https://github.com/appcues/appcues-agent-sdk-js#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/appcues/appcues-agent-sdk-js.git"
+  },
+  "bugs": {
+    "url": "https://github.com/appcues/appcues-agent-sdk-js/issues"
+  },
+  "keywords": [
+    "appcues",
+    "ai",
+    "agent",
+    "llm",
+    "chatbot",
+    "opentelemetry",
+    "genai"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/cjs/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./tracing": {
+      "import": {
+        "types": "./dist/tracing.d.ts",
+        "default": "./dist/tracing.js"
+      },
+      "require": {
+        "types": "./dist/cjs/tracing.d.ts",
+        "default": "./dist/cjs/tracing.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": "^20.16.0 || >=22.3.0"
+  },
+  "scripts": {
+    "build": "npm run clean && tsc && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json', JSON.stringify({ type: 'commonjs' }) + '\\n')\"",
+    "clean": "rm -rf dist",
+    "prepare": "npm run build",
+    "test": "node scripts/check-node.mjs && npm run build && node --test",
+    "check:version": "node scripts/check-version.mjs",
+    "gate": "node scripts/install-gate/gate.mjs"
+  },
+  "dependencies": {
+    "@opentelemetry/core": "^2.0.0",
+    "@opentelemetry/otlp-exporter-base": ">=0.221.0 <0.224.0",
+    "@opentelemetry/otlp-transformer": ">=0.221.0 <0.224.0",
+    "@opentelemetry/resources": "^2.0.0",
+    "@opentelemetry/sdk-trace-base": "^2.0.0"
+  },
+  "peerDependencies": {
+    "@opentelemetry/api": ">=1.9.0 <2.0.0"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "~1.9.0",
+    "@opentelemetry/instrumentation-undici": "^0.33.0",
+    "@opentelemetry/sdk-trace-base-v1": "npm:@opentelemetry/sdk-trace-base@^1.30.1",
+    "@opentelemetry/sdk-trace-node": "^2.12.1",
+    "@types/node": "^24.5.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}

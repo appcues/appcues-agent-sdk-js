@@ -1,0 +1,126 @@
+version: 2.1
+
+# Builds with the TypeScript compiler (strict), then runs the unit, tracing, runtime and conformance
+# tests (the runtime tests include the esbuild browser-bundle check), on every Node the package
+# supports, on the lowest OpenTelemetry versions the ranges claim, the install gate
+# (scripts/install-gate), and the examples against their stubs. No secrets: no context is needed.
+
+commands:
+  install_with_cache:
+    description: Check out and install npm dependencies
+    parameters:
+      node:
+        type: string
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - node-modules-v1-<< parameters.node >>-{{ checksum "package-lock.json" }}
+      - run: npm ci
+      - save_cache:
+          key: node-modules-v1-<< parameters.node >>-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.npm
+
+jobs:
+  test:
+    parameters:
+      node:
+        type: string
+    docker:
+      - image: cimg/node:<< parameters.node >>
+    steps:
+      - install_with_cache:
+          node: << parameters.node >>
+      - run: mkdir -p test-results
+      - run:
+          name: Build and test
+          command: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/junit.xml
+      - store_test_results:
+          path: test-results
+      - run:
+          name: Check the package contents
+          command: npm pack --dry-run
+
+  install-gate:
+    # Pack the SDK and install it, with no flags, into an app with no OpenTelemetry, an
+    # OpenTelemetry JS 2.x app and a 3.x app (Node 22.15+), with npm, pnpm 11 and pnpm 10.
+    docker:
+      - image: cimg/node:24.23
+    steps:
+      - install_with_cache:
+          node: "24.23"
+      - run: npm run build
+      - run:
+          name: Install gate (npm)
+          command: GATE_PMS=npm node scripts/install-gate/gate.mjs
+      - run:
+          name: Install gate (pnpm 11)
+          command: COREPACK_ENABLE_DOWNLOAD_PROMPT=0 GATE_PMS=pnpm GATE_PNPM="corepack pnpm@11.15.1" node scripts/install-gate/gate.mjs
+      - run:
+          name: Install gate (pnpm 10)
+          command: COREPACK_ENABLE_DOWNLOAD_PROMPT=0 GATE_PMS=pnpm GATE_PNPM="corepack pnpm@10.20.0" node scripts/install-gate/gate.mjs
+
+  otel-floor:
+    # The tests on the lowest versions the ranges claim: the @opentelemetry/api peer floor and
+    # each OpenTelemetry SDK dependency's floor (scripts/otel-floor.mjs reads them from
+    # package.json), on the oldest Node the package supports.
+    docker:
+      - image: cimg/node:20.20
+    steps:
+      - install_with_cache:
+          node: "20.20"
+      - run:
+          name: Install the OpenTelemetry floor
+          command: node scripts/otel-floor.mjs
+      - run:
+          name: Build and test
+          command: npm test
+
+  otel-api-1-10:
+    # The tests with @opentelemetry/api 1.10, npm's latest, in place of the 1.9 the repo develops
+    # on. The OpenTelemetry JS SDK 2.x packages declare api below 1.10, hence --legacy-peer-deps;
+    # an app installing the SDK gets a peer warning, not an error.
+    docker:
+      - image: cimg/node:24.23
+    steps:
+      - install_with_cache:
+          node: "24.23"
+      - run:
+          name: Install @opentelemetry/api 1.10
+          command: |
+            npm install --no-save --ignore-scripts --legacy-peer-deps @opentelemetry/api@~1.10.0
+            node -e 'const v = JSON.parse(require("fs").readFileSync("node_modules/@opentelemetry/api/package.json", "utf8")).version; console.log("@opentelemetry/api", v); if (!v.startsWith("1.10.")) process.exit(1)'
+      - run:
+          name: Build and test
+          command: npm test
+
+  # The examples, type-checked and run end to end against their stubs: no keys, no network calls.
+  examples:
+    docker:
+      - image: cimg/node:22.23
+    steps:
+      - install_with_cache:
+          node: "22.23"
+      - run:
+          name: Install the examples
+          command: for example in openai anthropic vercel-ai nextjs; do (cd examples/$example && npm ci); done
+      - run:
+          name: Type-check the examples
+          command: npx tsc -p examples && npx tsc -p examples/nextjs/tsconfig.check.json
+      - run:
+          name: Run the examples against the stubs
+          command: examples/test.sh && examples/nextjs/test.sh
+
+workflows:
+  test:
+    jobs:
+      - otel-floor
+      - otel-api-1-10
+      - install-gate
+      - examples
+      - test:
+          name: node-<< matrix.node >>
+          matrix:
+            parameters:
+              node: ["20.20", "22.23", "24.23"]

@@ -1,0 +1,15 @@
+{
+  "//": "CI type-checks the Next.js example with Next's module resolution (bundler); `next build` doesn't read this file.",
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler"
+  },
+  "include": [
+    "app/**/*.js",
+    "lib/*.js",
+    "instrumentation*.js",
+    "scripts/*.js",
+    "next.config.js"
+  ]
+}

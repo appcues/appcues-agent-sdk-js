@@ -1,0 +1,16 @@
+{
+  "name": "appcues-example-openai",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@appcues/agent-sdk": "file:../..",
+    "@opentelemetry/api": "~1.9.0",
+    "openai": "^7.66.0"
+  },
+  "engines": {
+    "node": ">=22.3.0"
+  }
+}

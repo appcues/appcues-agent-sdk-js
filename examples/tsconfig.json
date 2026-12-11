@@ -1,0 +1,15 @@
+{
+  "//": "CI type-checks the examples against the SDK's and the providers' types; they run as plain JavaScript.",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "skipLibCheck": true,
+    "types": ["node"],
+    "typeRoots": ["../node_modules/@types"]
+  },
+  "include": ["*/index.js"]
+}
