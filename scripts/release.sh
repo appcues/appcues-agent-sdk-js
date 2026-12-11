@@ -22,10 +22,9 @@ if [ $# -eq 0 ]; then
 fi
 newVersion="${1#v}"
 
-# npm: logged in, and a member of the Appcues org.
+# npm: logged in. Listing the org's members needs an org admin, so publish rights are checked by
+# npm publish itself.
 npmUser=$(npm whoami 2>/dev/null) || fail "You aren't logged in to npm. Run: npm login"
-npm org ls appcues 2>/dev/null | grep -qw -- "$npmUser" ||
-  fail "Your npm user $npmUser isn't a member of the appcues npm organization."
 
 # gh: installed and logged in.
 command -v gh >/dev/null 2>&1 || fail "The GitHub CLI is required: brew install gh"
