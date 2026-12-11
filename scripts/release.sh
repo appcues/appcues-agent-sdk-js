@@ -77,19 +77,25 @@ NEW_VERSION="$newVersion" node -e '
 npm run --silent check:version
 
 git commit --quiet -am "Release $newVersion"
-git push --quiet origin main
 
-# gh makes the tag on the commit just pushed, and the release with the changelog notes.
-notesFile=$(mktemp)
-trap 'rm -f "$notesFile"' EXIT
-echo "$notes" >"$notesFile"
 releaseFlags=()
 publishFlags=(--access public)
 if [ "$prerelease" = true ]; then
   releaseFlags+=(--prerelease)
   publishFlags+=(--tag next)
 fi
+
+# Publish before the push and the release, so an account that can't publish leaves only a local
+# commit.
+npm publish "${publishFlags[@]}" ||
+  fail "npm publish failed. Nothing was pushed; git reset --hard origin/main drops the release commit."
+
+git push --quiet origin main
+
+# gh makes the tag on the commit just pushed, and the release with the changelog notes.
+notesFile=$(mktemp)
+trap 'rm -f "$notesFile"' EXIT
+echo "$notes" >"$notesFile"
 gh release create "$newVersion" --target "$(git rev-parse HEAD)" --title "$newVersion" --notes-file "$notesFile" ${releaseFlags[@]+"${releaseFlags[@]}"}
 
-npm publish "${publishFlags[@]}"
 echo "Released $newVersion."
