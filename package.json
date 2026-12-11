@@ -1,6 +1,6 @@
 {
   "name": "@appcues/agent-sdk",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Appcues agent SDK for customer chat agents",
   "license": "MIT",
   "author": "Appcues",

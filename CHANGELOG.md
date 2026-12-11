@@ -6,6 +6,8 @@ Changes to event names or attribute names are breaking changes for Appcues analy
 
 ## Unreleased
 
+## 0.1.0 (2026-12-11)
+
 - First public release: identify, group, track and score, session context and the context tool, and Listen tracing through OpenTelemetry. See the [README](README.md).
 - Listen: `spanProcessor(client)` adds Appcues to your own tracer provider, and `startTracing(client)` sets one up if you have none, both from `@appcues/agent-sdk/tracing`.
 - Turns: `session.withTurn` and `session.startTurn` record a conversation turn with its model and tool calls, including streamed replies.
