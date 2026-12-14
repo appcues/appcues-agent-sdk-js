@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Releases @appcues/agent-sdk from your machine: bumps the version, commits and pushes it to main,
-# makes the GitHub release (and its tag) and publishes to npm.
+# Releases @appcues/agent-sdk from your machine: bumps the version and commits it, publishes to npm,
+# then pushes the commit to main and makes the GitHub release (and its tag).
 #
 # Usage: ./scripts/release.sh <version>     e.g. ./scripts/release.sh 0.2.0
 #
@@ -85,10 +85,21 @@ if [ "$prerelease" = true ]; then
   publishFlags+=(--tag next)
 fi
 
+# main may have moved during the prompt and the tests. A push rejected after the publish is the
+# costly failure, so check again just before it.
+git fetch --quiet origin main
+[ "$(git rev-parse HEAD^)" = "$(git rev-parse origin/main)" ] ||
+  fail "origin/main moved since the release started. Nothing was published; git reset --hard origin/main drops the release commit, then run the release again."
+
 # Publish before the push and the release, so an account that can't publish leaves only a local
 # commit.
-npm publish "${publishFlags[@]}" ||
-  fail "npm publish failed. Nothing was pushed; git reset --hard origin/main drops the release commit."
+if ! npm publish "${publishFlags[@]}"; then
+  # npm can report a failure for a package the registry accepted, such as on a dropped connection.
+  if [ "$(npm view "@appcues/agent-sdk@$newVersion" version 2>/dev/null)" = "$newVersion" ]; then
+    fail "npm publish reported a failure, but $newVersion is on npm. Don't publish again or reset: push commit $(git rev-parse HEAD) to main and make the GitHub release $newVersion on that commit${releaseFlags[*]:+ (a prerelease)}, with its notes from CHANGELOG.md."
+  fi
+  fail "npm publish failed and npm doesn't list $newVersion. Nothing was pushed. Check https://www.npmjs.com/package/@appcues/agent-sdk/v/$newVersion first: if it isn't there, git reset --hard origin/main drops the release commit."
+fi
 
 git push --quiet origin main ||
   fail "$newVersion is on npm, but the push to main failed. Don't publish again: push commit $(git rev-parse HEAD) to main and make the GitHub release $newVersion on that commit${releaseFlags[*]:+ (a prerelease)}, with its notes from CHANGELOG.md."
