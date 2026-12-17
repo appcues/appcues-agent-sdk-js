@@ -1826,7 +1826,8 @@ test("shutdown's deadline ends the writes and exports still in flight, so the pr
     await client.flush({ timeoutMs: 200 });
     session.track("Viewed");
     await new Promise((resolve) => setTimeout(resolve, 100));
-    console.log(Date.now());
+    // A string, not a number: under FORCE_COLOR (node --test in a terminal) console.log colours numbers.
+    console.log(String(Date.now()));
     await client.shutdown({ timeoutMs: 500 });
   `;
   try {

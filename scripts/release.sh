@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Releases @appcues/agent-sdk from your machine: bumps the version, commits and pushes it to main,
-# makes the GitHub release (and its tag) and publishes to npm.
+# Releases @appcues/agent-sdk from your machine: bumps the version and commits it, publishes to npm,
+# then pushes the commit to main and makes the GitHub release (and its tag).
 #
 # Usage: ./scripts/release.sh <version>     e.g. ./scripts/release.sh 0.2.0
 #
@@ -22,10 +22,9 @@ if [ $# -eq 0 ]; then
 fi
 newVersion="${1#v}"
 
-# npm: logged in, and a member of the Appcues org.
+# npm: logged in. Listing the org's members needs an org admin, so publish rights are checked by
+# npm publish itself.
 npmUser=$(npm whoami 2>/dev/null) || fail "You aren't logged in to npm. Run: npm login"
-npm org ls appcues 2>/dev/null | grep -qw -- "$npmUser" ||
-  fail "Your npm user $npmUser isn't a member of the appcues npm organization."
 
 # gh: installed and logged in.
 command -v gh >/dev/null 2>&1 || fail "The GitHub CLI is required: brew install gh"
@@ -78,19 +77,40 @@ NEW_VERSION="$newVersion" node -e '
 npm run --silent check:version
 
 git commit --quiet -am "Release $newVersion"
-git push --quiet origin main
 
-# gh makes the tag on the commit just pushed, and the release with the changelog notes.
-notesFile=$(mktemp)
-trap 'rm -f "$notesFile"' EXIT
-echo "$notes" >"$notesFile"
 releaseFlags=()
 publishFlags=(--access public)
 if [ "$prerelease" = true ]; then
   releaseFlags+=(--prerelease)
   publishFlags+=(--tag next)
 fi
-gh release create "$newVersion" --target "$(git rev-parse HEAD)" --title "$newVersion" --notes-file "$notesFile" ${releaseFlags[@]+"${releaseFlags[@]}"}
 
-npm publish "${publishFlags[@]}"
+# main may have moved during the prompt and the tests. A push rejected after the publish is the
+# costly failure, so check again just before it.
+git fetch --quiet origin main
+[ "$(git rev-parse HEAD^)" = "$(git rev-parse origin/main)" ] ||
+  fail "origin/main moved since the release started. Nothing was published; git reset --hard origin/main drops the release commit, then run the release again."
+
+# Publish before the push and the release, so an account that can't publish leaves only a local
+# commit.
+if ! npm publish "${publishFlags[@]}"; then
+  # npm can report a failure for a package the registry accepted, such as on a dropped connection.
+  if [ "$(npm view "@appcues/agent-sdk@$newVersion" version 2>/dev/null)" = "$newVersion" ]; then
+    fail "npm publish reported a failure, but $newVersion is on npm. Don't publish again or reset: push commit $(git rev-parse HEAD) to main and make the GitHub release $newVersion on that commit${releaseFlags[*]:+ (a prerelease)}, with its notes from CHANGELOG.md."
+  fi
+  fail "npm publish failed and npm doesn't list $newVersion. Nothing was pushed. Check https://www.npmjs.com/package/@appcues/agent-sdk/v/$newVersion first: if it isn't there, git reset --hard origin/main drops the release commit."
+fi
+
+release=$(git rev-parse HEAD)
+# If main moved, the published commit is tagged as it is and rebased onto main.
+git push --quiet origin main ||
+  fail "$newVersion is on npm, but the push to main failed. Don't publish again. Tag the published commit: git push origin $release:refs/tags/$newVersion. Then git pull --rebase origin main && git push origin main, and gh release create $newVersion --verify-tag --title $newVersion${releaseFlags[*]:+ --prerelease}, with its notes from CHANGELOG.md."
+
+# gh makes the tag on the commit just pushed, and the release with the changelog notes.
+notesFile=$(mktemp)
+trap 'rm -f "$notesFile"' EXIT
+echo "$notes" >"$notesFile"
+gh release create "$newVersion" --target "$release" --title "$newVersion" --notes-file "$notesFile" ${releaseFlags[@]+"${releaseFlags[@]}"} ||
+  fail "$newVersion is on npm and main is pushed, but the GitHub release failed. Finish it: gh release create $newVersion --target $release --title $newVersion${releaseFlags[*]:+ --prerelease}, with its notes from CHANGELOG.md."
+
 echo "Released $newVersion."
