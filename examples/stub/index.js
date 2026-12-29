@@ -33,7 +33,7 @@ const SKI_ID = "ski-trips";
 const STUB_APP_KEY = "stub-app:stub-secret";
 // The writes, each on its own endpoint, all keyed by the app key.
 const WRITES = ["identify", "group", "track", "score"].map((write) => `/appcues/v1/agent/${write}`);
-// Appcues' context items, given once per conversation.
+// Appcues' context items, given once per conversation, and the conversations given them.
 const ITEMS = [
   {
     type: "immediate",
@@ -42,6 +42,7 @@ const ITEMS = [
   },
   { type: "conditional", id: SKI_ID, condition: "The user asks about ski resorts, snow or mountain trips" },
 ];
+const given = new Set();
 const LOADED = {
   [SKI_ID]: "Snow reports aren't available here. Suggest the resort's own snow report, and our winter packages page.",
 };
@@ -126,13 +127,14 @@ async function handle(req, res) {
     return reply(anthropicMessage(body));
   }
   if (url === "/appcues/v1/agent/context") {
-    // Appcues gives each item once per conversation: `state` says which it gave.
-    const { state, traceparent, properties } = JSON.parse(raw);
-    const given = state ? state.split(",") : [];
-    const items = ITEMS.filter((item) => !given.includes(item.id));
+    // Appcues gives each item once per conversation: it remembers which it gave.
+    const { user_id, session_id, traceparent, properties } = JSON.parse(raw);
+    const conversation = JSON.stringify([user_id, session_id]);
+    const items = given.has(conversation) ? [] : ITEMS;
+    given.add(conversation);
     if (process.env.STUB_LOG && properties) console.error(`[stub] context properties ${JSON.stringify(properties)}`);
     if (process.env.STUB_LOG) console.error(`[stub] context gave ${items.length} items`);
-    return reply({ items, state: [...given, ...items.map((item) => item.id)].join(","), trace_id: traceparent?.split("-")[1] ?? null });
+    return reply({ items, trace_id: traceparent?.split("-")[1] ?? null });
   }
   if (url === `/appcues/v1/agent/tools/${TOOL}`) return reply(toolResult(JSON.parse(raw).arguments));
   if (url === "/appcues/v1/traces") {

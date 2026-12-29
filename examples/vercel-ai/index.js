@@ -53,8 +53,8 @@ const toolsFor = (session) => ({
 const MAX_STEPS = 5;
 
 // The conversation, as a server app would save it with its conversation record: its id, the
-// messages, Appcues' state, whether its first reply has run, and each answer with the trace it came from, for rating it later.
-const conversation = { id: randomUUID(), messages: [], state: null, started: false, answers: [] };
+// messages, whether its first reply has run, and each answer with the trace it came from, for rating it later.
+const conversation = { id: randomUUID(), messages: [], started: false, answers: [] };
 
 // A session for each request, as a server would make one, for Act and the score: the user and the
 // conversation, whose id is the same on every reply. It sends nothing and holds nothing else.
@@ -82,14 +82,12 @@ async function chat(message) {
 /** @param {string} message @param {string} traceId */
 async function reply(message, traceId) {
   const session = sessionFor();
-  // Act: what Appcues has for this user now. Pass the state from the last reply and keep the new
-  // one; the context's text goes into the conversation on this reply, as a system message, so
-  // later replies still have it. Appcues gives each item once, so both are kept now, apart from
-  // the answer: a reply that fails doesn't lose them.
+  // Act: what Appcues has for this user now. The context's text goes into the conversation
+  // on this reply, as a system message, so later replies still have it. Appcues gives each item
+  // once, so it is kept now, apart from the answer: a reply that fails doesn't lose it.
   const properties = conversation.started ? undefined : PROPERTIES;
   conversation.started = true;
-  const context = await session.context({ state: conversation.state, properties });
-  conversation.state = context.state;
+  const context = await session.context({ properties });
   if (context.text) conversation.messages.push({ role: "system", content: context.text });
 
   const messages = [...conversation.messages, { role: "user", content: message }];

@@ -12,7 +12,7 @@ const server = createServer((req, res) => {
   req.on("end", () => {
     requests.push(req.url);
     res.setHeader("content-type", "application/json");
-    res.end(req.url.endsWith("/agent/context") ? JSON.stringify({ items: [{ type: "immediate", id: "i1", body: "Hello" }], state: null }) : "{}");
+    res.end(req.url.endsWith("/agent/context") ? JSON.stringify({ items: [{ type: "immediate", id: "i1", body: "Hello" }] }) : "{}");
   });
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

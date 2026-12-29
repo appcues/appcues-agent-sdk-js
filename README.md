@@ -362,8 +362,7 @@ Let Appcues change what the agent does: `context` picks what this user should ge
 ### Context
 
 ```js
-const context = await session.context({ state: conversation.appcuesState });
-conversation.appcuesState = context.state; // save it with the conversation
+const context = await session.context();
 if (context.text) conversation.messages.push({ role: "developer", content: context.text }); // into the history, once
 ```
 
@@ -378,14 +377,13 @@ Anthropic takes a `system` message in `messages` only after a user message, and 
 
 **Add `context.text` to the conversation history as a message, on the turn it arrives, and keep it there.** Don't rebuild the system prompt or instructions from it each turn: Appcues gives each item once per session, so a later turn's `text` doesn't repeat it, and an item rebuilt away after turn 1 is lost. (OpenAI Responses `instructions` don't carry over between turns, so use an input message there.) `conversation.messages` is the model's history, not what the chat UI shows: keep the display messages separately, or skip system and developer messages when rendering.
 
-`session.context({ state?, url?, properties?, traceparent? })` asks Appcues what this user should get this turn. It resolves to:
+`session.context({ url?, properties?, traceparent? })` asks Appcues what this user should get this turn. It resolves to:
 
 ```js
 {
   immediate: [{ id, body }],          // the immediate items this call gave
   conditional: [{ id, condition }],   // the library items this call offered
   text: "…",                          // each body in <instruction>, then the library in <loadable_context>; "" with no items
-  state: "…",                         // pass it to the next turn's context()
   traceId: "…",                       // the trace this turn is recorded on
 }
 ```
@@ -406,13 +404,12 @@ More instructions for this chat, loaded when their criteria match: call `appcues
 </loadable_context>
 ```
 
-The SDK keeps nothing between turns:
+The SDK keeps nothing between turns, and Appcues remembers what each conversation was given, so there is nothing to store but the messages:
 
-- **`state`.** Store it with the conversation and pass it to the next turn's `context()`. Leave it out on the first turn. If it's lost, Appcues starts over: it gives the items again every turn and records each as started again.
 - **`traceId`** is the trace Appcues recorded the call on: the one Appcues answers with; when it gives none, the trace of the `traceparent` you passed, else the active span's (the turn's, inside `withTurn`). Keep it with the assistant message it produced; it is how you [score](#scores) that message later. `turn.traceId` is the same id.
 - `properties` are set on the user profile before targeting. `url` is the page the user is on.
 - Inside `withTurn` the call carries the turn's `traceparent`, so Appcues' own spans (what it qualified, gave and loaded) land on the turn's trace.
-- **It fails open.** A non-200, a timeout (`timeoutMs`, 3 seconds by default), a connection error or an unreadable answer returns no items and the `state` you passed, so you keep it, and `onError` hears of it. It never throws and never retries: a retry would record Appcues' events twice.
+- **It fails open.** A non-200, a timeout (`timeoutMs`, 3 seconds by default), a connection error or an unreadable answer returns no items, and `onError` hears of it. It never throws. After a connection error or a 5xx it first retries once, at once, with the same `request_id` (a new UUID for each call), so Appcues gives the same items and counts them once; `onError` hears only if the retry fails too. `timeoutMs` is the most the call waits in all, the retry included, and a timeout isn't retried. Items in an answer that never arrives aren't given again in that conversation.
 
 ### The tool
 
@@ -534,7 +531,7 @@ const { text } = action === "load" ? await session.handleToolCall(args) : { text
 
 ## Full install: one request, end to end
 
-The recommended setup, with Listen and Act: load the conversation, make the session, run the turn with Appcues' context, save the state.
+The recommended setup, with Listen and Act: load the conversation, make the session, run the turn with Appcues' context, save the conversation.
 
 ```js
 async function handleChat(req) {
@@ -542,8 +539,7 @@ async function handleChat(req) {
   const session = client.session(req.userId, { sessionId: conversation.id, groupId: req.companyId });
 
   const reply = await session.withTurn({ input: req.message }, async (turn) => { // Listen: traces the turn
-    const context = await session.context({ state: conversation.appcuesState, url: req.pageUrl, properties: { plan: req.plan } }); // Act
-    conversation.appcuesState = context.state;
+    const context = await session.context({ url: req.pageUrl, properties: { plan: req.plan } }); // Act
     if (context.text) conversation.messages.push({ role: "developer", content: context.text });
     conversation.messages.push({ role: "user", content: req.message });
     const answer = await runModel({ instructions: systemPrompt, messages: conversation.messages, tools: [appcuesTool] }); // Act: the tool
@@ -606,7 +602,7 @@ Another shape, or a count that isn't a whole number of zero or more, sends no to
 |---|---|
 | `appKey` | The app's key, `<app_id>:<secret>`. Unset, null or blank: the SDK is off, silently. |
 | `endpoint` | Optional. Unset, null or blank: `https://otlp.appcues.net`. EU apps set `https://otlp.eu.appcues.net`; a test server its own URL. |
-| `timeoutMs` | Optional. How long `context` and the tool call wait, in milliseconds (1 to 60000). Default 3000. A lower value fails open sooner, but Appcues may already have given a once-only item to a call the SDK gave up on. The writes (`identify`, `group`, `track`, `score`) give up after 15 seconds. |
+| `timeoutMs` | Optional. The most `context` (its retry included) and the tool call wait in all, in milliseconds (1 to 60000). Default 3000. A lower value fails open sooner, but can lose items: Appcues may have answered, and counted them, after the SDK stopped waiting, and doesn't give them again in that conversation. The writes (`identify`, `group`, `track`, `score`) give up after 15 seconds. |
 | `enabled` | Optional kill switch. Default on. `false` turns the SDK off silently, keeping the key in place; nothing else is then checked or reported. |
 | `onError` | Optional hook. Default: a `console.warn` line. See [Errors](#errors). |
 | `fetch` | Code-only: a test double or a proxy. It carries `context`, the tool, the writes and this client's span exports. |
@@ -625,7 +621,7 @@ Another shape, or a count that isn't a whole number of zero or more, sends no to
 | `client.identify(userId, properties?)` / `client.group(userId, groupId, properties?)` | `void` |
 | `client.track(userId, name, properties?, { groupId? }?)` | `void` |
 | `client.flush({ timeoutMs? }?)` / `client.shutdown({ timeoutMs? }?)` | `Promise<void>`; never throws or rejects, waits at most `timeoutMs` (default 15000; a bad value is reported and the default used) |
-| `session.context({ state?, url?, properties?, traceparent? }?)` | `Promise<{ immediate, conditional, text, state, traceId }>` |
+| `session.context({ url?, properties?, traceparent? }?)` | `Promise<{ immediate, conditional, text, traceId }>` |
 | `session.handleToolCall(args, { attributes?, traceparent? }?)` | `Promise<{ text, isError }>` |
 | `session.withTurn({ input?, metadata? }?, fn)` | `Promise<fn's result>` |
 | `session.startTurn({ input?, metadata? }?)` | `Turn`, not made active; end it with `turn.end` or `turn.fail` |
@@ -684,7 +680,7 @@ Inject `fetch` to see what the SDK sends without a network:
 const calls = [];
 const client = Appcues.init({
   appKey: "app-1:secret",
-  fetch: async (url, init) => (calls.push({ url, body: JSON.parse(init.body) }), Response.json({ items: [], state: null })),
+  fetch: async (url, init) => (calls.push({ url, body: JSON.parse(init.body) }), Response.json({ items: [] })),
 });
 ```
 
