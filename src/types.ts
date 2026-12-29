@@ -26,9 +26,10 @@ export interface ClientOptions {
    */
   endpoint?: string | null;
   /**
-   * How long `context` and the tool call wait, in milliseconds: a whole number from 1 to 60000.
-   * Default 3000; another value gives the default and is reported. A lower value fails open
-   * sooner, but Appcues may already have given a once-only item to a call the SDK gave up on.
+   * How long `context` (its retry included) and the tool call wait in all, in milliseconds: a whole
+   * number from 1 to 60000. Default 3000; another value gives the default and is reported. A lower
+   * value fails open sooner, but can lose items: Appcues may have answered, and counted them, after
+   * the SDK stopped waiting, and doesn't give them again in that conversation.
    */
   timeoutMs?: number | null;
   /**
@@ -40,10 +41,11 @@ export interface ClientOptions {
   /** The `fetch` every request goes through, the span exports included. Default: the global `fetch`. */
   fetch?: typeof fetch;
   /**
-   * Called once for each request that fails. The SDK still fails open: your chat carries on and
-   * the request is not retried. A span export is the exception: it retries a 429, 502, 503, 504 or
-   * a network error within its time limit, and is reported only if it fails in the end. If it
-   * throws, the SDK ignores the error. Without it, each failure is logged with `console.warn`.
+   * Called once for each call that fails. The SDK still fails open: your chat carries on and the
+   * request is not retried. There are two exceptions: `context` is retried once after a connection
+   * error or a 5xx, and is reported only if the retry fails; a span export retries a 429, 502,
+   * 503, 504 or a network error within its time limit, and is reported only if it fails in the end.
+   * If it throws, the SDK ignores the error. Without it, each failure is logged with `console.warn`.
    */
   onError?: (failure: RequestFailure) => void;
 }
@@ -67,8 +69,6 @@ export interface SessionOptions {
 }
 
 export interface ContextOptions {
-  /** The `state` the last `context()` of this conversation returned. Omit it on the first turn. */
-  state?: string | null;
   /** The page the user is on. */
   url?: string | null;
   /** Set on the user profile before qualifying. */
@@ -87,7 +87,7 @@ export interface ConditionalItem {
   condition: string | null;
 }
 
-/** The items this call gave, the text for the model, and the conversation's new state. */
+/** The items this call gave, and the text for the model. */
 export interface Context {
   immediate: ImmediateItem[];
   conditional: ConditionalItem[];
@@ -96,11 +96,6 @@ export interface Context {
    * turn. `""` when there are none.
    */
   text: string;
-  /**
-   * Store it with the conversation and pass it to the next `context()`. Without it Appcues gives
-   * the items again every turn. On a failure, the `state` you passed.
-   */
-  state: string | null;
   /**
    * The trace Appcues recorded this call on: the turn's when the call ran inside one. Keep it with
    * the assistant message to `score` it later.

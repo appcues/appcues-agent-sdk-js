@@ -29,8 +29,8 @@ export async function POST(req) {
   if (!strings) return Response.json({ error: "userId, conversationId and message are required strings" }, { status: 400 });
   const conversation = load(conversationId, userId);
   if (!conversation) return Response.json({ error: "no such conversation for this user" }, { status: 404 });
-  // One answer at a time per conversation: a request while one streams would interleave the history
-  // and the state. The flag clears once the stream has settled.
+  // One answer at a time per conversation: a request while one streams would interleave the
+  // history. The flag clears once the stream has settled.
   if (conversation.answering) return Response.json({ error: "this conversation is still answering" }, { status: 409 });
   conversation.answering = true;
 
@@ -46,13 +46,12 @@ export async function POST(req) {
     // the same on every request of that conversation. It sends nothing.
     const session = appcues().session(userId, { sessionId: conversation.id });
 
-    // Act: what Appcues has for this user now, given the conversation's state. The properties this
+    // Act: what Appcues has for this user now. The properties this
     // answer's targeting needs go with it (from your user record), written to the profile first.
-    const context = await session.context({ state: conversation.state, properties: { plan: "pro" } });
-    // Appcues gives each item once, so the new state and the context's text are saved now, apart from
-    // the answer: a failed answer doesn't lose them. The text goes into the history as a system
+    const context = await session.context({ properties: { plan: "pro" } });
+    // Appcues gives each item once, so the context's text is saved now, apart from the
+    // answer: a failed answer doesn't lose it. The text goes into the history as a system
     // message, so later requests still have it.
-    conversation.state = context.state;
     if (context.text) conversation.messages.push({ role: "system", content: context.text });
     const messages = [...conversation.messages, { role: "user", content: message }];
 

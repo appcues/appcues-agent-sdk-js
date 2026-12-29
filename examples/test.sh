@@ -61,7 +61,7 @@ done
 if grep -qE '^\[stub\] span .* name=invoke_agent$' <<< "$vercel_output"; then echo "FAIL vercel-ai: an SDK turn was sent"; exit 1; fi
 grep -qE '^\[stub\] span .*user\.id=example-user .* name=chat request$' <<< "$vercel_output" || { echo "FAIL vercel-ai: no chat request span with the user"; exit 1; }
 # A reply cut off partway through a tool call runs no tool and isn't numbered for rating; the
-# next answer is number 1. Appcues' state was kept, so no item is given twice, and the model still
+# next answer is number 1. Appcues gives no item twice in a conversation, and the model still
 # has the context's text (Anthropic: carried to the next turn, since the cut-off turn kept nothing).
 for example in openai anthropic; do
   echo "== $example, cut off"
@@ -69,7 +69,7 @@ for example in openai anthropic; do
   if grep -qF "The check_hours tool answered" <<< "$output"; then echo "FAIL $example: a cut-off tool call ran"; exit 1; fi
   grep -qF "not rated]" <<< "$output" || { echo "FAIL $example: the cut-off reply wasn't marked as not rated"; exit 1; }
   grep -qF '[1] (stub model) You said "Hi again!". I'"'"'m answering with Appcues context' <<< "$output" || { echo "FAIL $example: the turn after a cut-off one wasn't answer 1 with the context"; exit 1; }
-  [ "$(grep -F "context gave" <<< "$output" | tr '\n' ' ')" = "[stub] context gave 2 items [stub] context gave 0 items " ] || { echo "FAIL $example: Appcues' state wasn't kept"; exit 1; }
+  [ "$(grep -F "context gave" <<< "$output" | tr '\n' ' ')" = "[stub] context gave 2 items [stub] context gave 0 items " ] || { echo "FAIL $example: Appcues' items weren't given once"; exit 1; }
 done
 # Vercel AI: a stream that fails partway printed partial text, but isn't kept or numbered; the next
 # answer is number 1, with the context the failed reply was given.

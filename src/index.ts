@@ -455,35 +455,33 @@ class Session implements Identity {
   }
 
   /**
-   * Appcues' context for this turn: the items this call gave, `text` to add to the conversation
-   * as a message, and the new `state`. Pass the `state` the last call returned (store it with the
-   * conversation); without it Appcues gives the items again. Call it at the start of each
-   * turn, inside `withTurn`. Properties that aren't an object throw a `TypeError` at the call;
-   * nothing else does: on a failure it returns no items and the `state` you passed.
+   * Appcues' context for this turn: the items this call gave, and `text` to add to the
+   * conversation as a message. Call it at the start of each turn, inside `withTurn`. Properties
+   * that aren't an object throw a `TypeError` at the call; nothing else does: on a failure, after
+   * one retry of a connection error or a 5xx, it returns no items. It waits at most `timeoutMs`.
    */
   context(opts: ContextOptions = {}): Promise<Context> {
-    if (this.#off) return Promise.resolve(contextResult([], [], isObject(opts) ? present(opts.state) : null, null));
+    if (this.#off) return Promise.resolve(contextResult([], [], null));
     if (opts?.properties != null) requireProperties(opts.properties);
     return this.#context(opts ?? {});
   }
 
   async #context(opts: ContextOptions): Promise<Context> {
-    const state = present(opts.state);
-    let body: Properties = { user_id: this.userId, session_id: this.sessionId, state };
-    body = maybePut(body, "url", present(opts.url));
-    body = maybePut(body, "group_id", this.groupId);
-    body = maybePut(body, "properties", opts.properties);
     const traceparent = present(opts.traceparent);
-    body = maybePut(body, "traceparent", traceparent ?? activeTraceparent());
     // With no trace id in the answer: the trace of the traceparent passed, else the active span's.
     const fallback = traceIdOf(traceparent) ?? activeSpanContext()?.traceId ?? null;
     try {
-      const given = readContext(await this.#agentCall(CONTEXT_PATH, body));
+      let body: Properties = { user_id: this.userId, session_id: this.sessionId, request_id: crypto.randomUUID() };
+      body = maybePut(body, "url", present(opts.url));
+      body = maybePut(body, "group_id", this.groupId);
+      body = maybePut(body, "properties", opts.properties);
+      body = maybePut(body, "traceparent", traceparent ?? activeTraceparent());
+      const given = readContext(await this.#contextCall(body));
       if (!given) throw new ResponseError(200);
-      return contextResult(given.immediate, given.conditional, given.state, given.traceId ?? fallback);
+      return contextResult(given.immediate, given.conditional, given.traceId ?? fallback);
     } catch (error) {
       this.#fail("context", error);
-      return contextResult([], [], state, fallback);
+      return contextResult([], [], fallback);
     }
   }
 
@@ -623,10 +621,24 @@ class Session implements Identity {
     return new Span(startSpan(named ? `tools/call ${tool}` : "tools/call", SpanKind.SERVER, attrs, this.#config.appId, this.#config.sink), this.#config.sink);
   }
 
-  // One request to an agent endpoint, never retried: the 200 response's body. Anything else
-  // throws.
-  async #agentCall(path: string, body: Properties): Promise<unknown> {
-    const { host, appKey, timeoutMs } = this.#config;
+  // The context request, sent once more, at once, after a connection error or a 5xx: the same body, so
+  // the same `request_id`, and Appcues gives what the first try was given and counts it once.
+  // `timeoutMs` is for both tries: the retry has what is left of it, and a timeout isn't retried.
+  async #contextCall(body: Properties): Promise<unknown> {
+    const deadline = performance.now() + this.#config.timeoutMs;
+    try {
+      return await this.#agentCall(CONTEXT_PATH, body);
+    } catch (error) {
+      const left = Math.floor(deadline - performance.now());
+      const final = error instanceof ResponseError ? error.status < 500 : (error as Error | null)?.name === "TimeoutError";
+      if (final || left <= 0) throw error;
+      return this.#agentCall(CONTEXT_PATH, body, left);
+    }
+  }
+
+  // One request to an agent endpoint: the 200 response's body. Anything else throws.
+  async #agentCall(path: string, body: Properties, timeoutMs = this.#config.timeoutMs): Promise<unknown> {
+    const { host, appKey } = this.#config;
     const headers = { authorization: `Bearer ${appKey}`, "content-type": "application/json", "user-agent": USER_AGENT };
     const response = await post(this.#config, `${host}${path}`, headers, JSON.stringify(body), timeoutMs);
     if (response.status !== 200) throw new ResponseError(response.status);
@@ -787,14 +799,13 @@ function report(config: Config, failure: RequestFailure): void {
   }
 }
 
-// A context response's items, state and trace id, or null when it can't be read. Items of a type
+// A context response's items and trace id, or null when it can't be read. Items of a type
 // this SDK doesn't know are skipped.
-function readContext(body: unknown): { state: string | null; immediate: ImmediateItem[]; conditional: ConditionalItem[]; traceId: string | null } | null {
+function readContext(body: unknown): { immediate: ImmediateItem[]; conditional: ConditionalItem[]; traceId: string | null } | null {
   if (!isObject(body) || !Array.isArray(body.items)) return null;
   const immediate = body.items.flatMap((item) => (isObject(item) && item.type === "immediate" ? (immediateItem(item) ?? []) : []));
   const conditional = body.items.flatMap((item) => (isObject(item) && item.type === "conditional" ? (conditionalItem(item) ?? []) : []));
-  const state = typeof body.state === "string" ? body.state : null;
-  return { state, immediate, conditional, traceId: present(body.trace_id) };
+  return { immediate, conditional, traceId: present(body.trace_id) };
 }
 
 function immediateItem(item: unknown): ImmediateItem | null {
@@ -805,8 +816,8 @@ function conditionalItem(item: unknown): ConditionalItem | null {
   return isObject(item) && present(item.id) ? { id: item.id as string, condition: typeof item.condition === "string" ? item.condition : null } : null;
 }
 
-function contextResult(immediate: ImmediateItem[], conditional: ConditionalItem[], state: string | null, traceId: string | null): Context {
-  return { immediate, conditional, text: contextText(immediate, conditional), state, traceId };
+function contextResult(immediate: ImmediateItem[], conditional: ConditionalItem[], traceId: string | null): Context {
+  return { immediate, conditional, text: contextText(immediate, conditional), traceId };
 }
 
 // A response the SDK couldn't use: a status other than 200, or a 200 it couldn't read.

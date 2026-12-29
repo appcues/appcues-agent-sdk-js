@@ -10,6 +10,7 @@ import * as sdk from "../dist/index.js";
 const { init, tool } = sdk;
 const KEY = "agent-app-1:test-secret";
 const SID = "3f2a6c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UNAVAILABLE = { text: "Appcues context is unavailable right now. Continue without it.", isError: true };
 const fixture = (name) => JSON.parse(readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf8"));
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -24,7 +25,7 @@ const isWrite = (url) => Object.values(WRITES).some((path) => url.endsWith(path)
 // A fetch that records every request. The context and tool calls are answered by `handler`, by
 // default a 200 with no context, and the writes by `write`. An answer is `{ status, body }` (a
 // string body is sent as text, anything else as JSON), or a throw.
-function fakeHttp(handler = () => ({ status: 200, body: { items: [], state: null } }), write = () => ({ status: 200, body: { ok: true } })) {
+function fakeHttp(handler = () => ({ status: 200, body: { items: [] } }), write = () => ({ status: 200, body: { ok: true } })) {
   const calls = [];
   return {
     calls,
@@ -213,7 +214,7 @@ test("a disabled client (no key, a malformed key, enabled: false) sends nothing 
     assert.equal(turn.traceId, null);
     turn.end({ output: "ok" });
     turn.fail(new Error("late"));
-    assert.deepEqual(await s.context({ state: "s1" }), { immediate: [], conditional: [], text: "", state: "s1", traceId: null });
+    assert.deepEqual(await s.context(), { immediate: [], conditional: [], text: "", traceId: null });
     assert.deepEqual(await s.handleToolCall({ action: "load", experience_id: "x" }), UNAVAILABLE);
     assert.equal(c.identify("user-1", { plan: "pro" }), undefined);
     assert.equal(c.group("user-1", "acme", {}), undefined);
@@ -240,7 +241,7 @@ test("a disabled client, and a no-op session, given bad runtime values report no
     s.score("helpful", { value: true, traceId: "0".repeat(32) });
     s.score("helpful", { value: 1, traceId: "zz", spanId: "bad" });
     s.track("Viewed", { odd: unreadable });
-    await s.context({ state: unreadable });
+    await s.context({ url: unreadable });
     await s.handleToolCall({ action: "nonsense" });
     await s.withTurn({ metadata: { odd: unreadable } }, async (turn) => {
       turn.record({ output: unreadable, usage: { weird: 1 } });
@@ -280,8 +281,8 @@ test("a disabled client, and a no-op session, return before checking any argumen
     s.score("helpful", { value: "high" });
     s.score("helpful", { value: 1, label: "x", retract: true });
     s.score("helpful", { value: true, source: "nobody", dataType: "numeric" });
-    assert.deepEqual(await s.context({ properties: "not properties", state: "s1" }), { immediate: [], conditional: [], text: "", state: "s1", traceId: null });
-    assert.deepEqual(await s.context("not options"), { immediate: [], conditional: [], text: "", state: null, traceId: null });
+    assert.deepEqual(await s.context({ properties: "not properties" }), { immediate: [], conditional: [], text: "", traceId: null });
+    assert.deepEqual(await s.context("not options"), { immediate: [], conditional: [], text: "", traceId: null });
     s.startMcpToolCall("").end();
     s.startMcpToolCall(undefined, "not options").end();
     assert.equal(await s.withTurn("not options"), undefined);
@@ -399,7 +400,7 @@ test("the US host by default, the endpoint given otherwise (EU accounts set the 
   ];
   for (const [opts, host] of hosts) {
     const failures = [];
-    const http = fakeHttp((call) => (call.url.endsWith("/v1/agent/context") ? ok({ items: [], state: null }) : ok({ text: "ok", is_error: false })));
+    const http = fakeHttp((call) => (call.url.endsWith("/v1/agent/context") ? ok({ items: [] }) : ok({ text: "ok", is_error: false })));
     const c = init({ appKey: KEY, ...opts, fetch: http.fetch, onError: (failure) => failures.push(failure) });
     c.identify("user-1");
     const s = session(c);
@@ -650,7 +651,7 @@ test("a gzip-encoded context or tool answer is read like a plain one", async (t)
   const { createServer } = await import("node:http");
   const { gzipSync } = await import("node:zlib");
   const answers = {
-    "/v1/agent/context": { items: [{ id: "A", type: "immediate", body: "Body A" }], state: "s2" },
+    "/v1/agent/context": { items: [{ id: "A", type: "immediate", body: "Body A" }] },
     "/v1/agent/tools/appcues_agent_context": { text: "zipped", is_error: false },
   };
   const server = createServer((req, res) => {
@@ -667,8 +668,7 @@ test("a gzip-encoded context or tool answer is read like a plain one", async (t)
   });
   const failures = [];
   const s = session(init({ appKey: KEY, endpoint: `http://127.0.0.1:${server.address().port}`, onError: (failure) => failures.push(failure) }));
-  const context = await s.context({ state: "s1" });
-  assert.equal(context.state, "s2");
+  const context = await s.context();
   assert.deepEqual(context.immediate.map((item) => item.id), ["A"]);
   assert.deepEqual(await s.handleToolCall({}), { text: "zipped", isError: false });
   assert.deepEqual(failures, []);
@@ -694,7 +694,7 @@ test("timeoutMs bounds the whole context and tool call, including a body that ke
   const failures = [];
   const c = init({ appKey: KEY, endpoint: `http://127.0.0.1:${server.address().port}`, timeoutMs: 200, onError: (failure) => failures.push(failure) });
   const s = session(c);
-  for (const call of [() => s.context({ state: "s1" }), () => s.handleToolCall({})]) {
+  for (const call of [() => s.context(), () => s.handleToolCall({})]) {
     const started = Date.now();
     await call();
     const took = Date.now() - started;
@@ -947,12 +947,13 @@ test("identify and group with a bad user or group id tell onError once per call 
 
 // --- context ---
 
-test("context posts the session with the key and JSON headers, and no message field", async () => {
+test("context posts the session and a new request_id with the key and JSON headers, and no message field", async () => {
   const { http, client: c } = client();
   const s = c.session("user-1", { sessionId: SID, groupId: "acme" });
   await s.context({ url: "https://app.example.com", properties: { plan: "pro" } });
   const [call] = of(http.calls, "context");
-  assert.deepEqual(call.body, { user_id: "user-1", session_id: SID, state: null, url: "https://app.example.com", group_id: "acme", properties: { plan: "pro" } });
+  assert.match(call.body.request_id, UUID);
+  assert.deepEqual(call.body, { user_id: "user-1", session_id: SID, request_id: call.body.request_id, url: "https://app.example.com", group_id: "acme", properties: { plan: "pro" } });
   assert.equal(call.headers.authorization, `Bearer ${KEY}`);
   assert.equal(call.headers["content-type"], "application/json");
 });
@@ -987,27 +988,21 @@ test("traceparent is the one given, else the active span's (the turn's), else le
   assert.equal(of(http.calls, "tool")[0].body.traceparent, expected);
 });
 
-test("the state the app passes is sent; each call returns only its own items and the new state", async () => {
+test("each context call returns the items, text and trace id of its own answer", async () => {
   const answers = [
-    ok({ items: [{ id: "A", type: "immediate", body: "Body A" }, { id: "L", type: "conditional", condition: "asks" }], state: "s1", trace_id: "0af7651916cd43dd8448eb211c80319c" }),
-    ok({ items: [{ id: "B", type: "immediate", body: "Body B" }], state: "s2" }),
-    ok({ items: [], state: "s3" }),
+    ok({ items: [{ id: "A", type: "immediate", body: "Body A" }, { id: "L", type: "conditional", condition: "asks" }], trace_id: "0af7651916cd43dd8448eb211c80319c" }),
+    ok({ items: [{ id: "B", type: "immediate", body: "Body B" }] }),
   ];
-  const { http, client: c } = client({ http: fakeHttp(() => answers.shift()) });
+  const { client: c } = client({ http: fakeHttp(() => answers.shift()) });
   const s = session(c);
   const first = await s.context();
   assert.deepEqual(first, {
     immediate: [{ id: "A", body: "Body A" }],
     conditional: [{ id: "L", condition: "asks" }],
     text: first.text,
-    state: "s1",
     traceId: "0af7651916cd43dd8448eb211c80319c",
   });
-  const second = await s.context({ state: first.state });
-  assert.deepEqual([second.immediate, second.conditional, second.text, second.state, second.traceId], [[{ id: "B", body: "Body B" }], [], "<instruction>\nBody B\n</instruction>", "s2", null]);
-  // An empty state is no state: a new conversation.
-  await s.context({ state: "" });
-  assert.deepEqual(of(http.calls, "context").map((call) => call.body.state), [null, "s1", null]);
+  assert.deepEqual(await s.context(), { immediate: [{ id: "B", body: "Body B" }], conditional: [], text: "<instruction>\nBody B\n</instruction>", traceId: null });
 });
 
 test("text matches the shared fixture byte for byte, case by case", async () => {
@@ -1015,7 +1010,7 @@ test("text matches the shared fixture byte for byte, case by case", async () => 
   assert.ok(cases.length > 0);
   for (const { name, immediate, conditional, text } of cases) {
     const items = [...immediate.map((item) => ({ type: "immediate", ...item })), ...conditional.map((item) => ({ type: "conditional", ...item }))];
-    const { client: c } = client({ http: fakeHttp(() => ok({ items, state: "s" })) });
+    const { client: c } = client({ http: fakeHttp(() => ok({ items })) });
     const context = await session(c).context();
     assert.deepEqual([context.immediate, context.conditional], [immediate, conditional], name);
     assert.equal(context.text, text, name);
@@ -1023,60 +1018,110 @@ test("text matches the shared fixture byte for byte, case by case", async () => 
 });
 
 test("items of an unknown type and unknown fields are skipped", async () => {
-  const body = { items: [{ id: "X", type: "carousel", slides: [] }, { id: "A", type: "immediate", body: "Hi", extra: 1 }], state: "s", future: true };
+  const body = { items: [{ id: "X", type: "carousel", slides: [] }, { id: "A", type: "immediate", body: "Hi", extra: 1 }], future: true };
   const { client: c } = client({ http: fakeHttp(() => ok(body)) });
   const context = await session(c).context();
   assert.deepEqual(context.immediate, [{ id: "A", body: "Hi" }]);
   assert.deepEqual(context.conditional, []);
 });
 
-test("every failure returns no items and the state passed in, tells onError once and never throws", async () => {
+test("every failure returns no items, tells onError once and never throws", async () => {
   const failures = [
     ["500", () => ({ status: 500, body: { message: "boom" } })],
     ["429", () => ({ status: 429, body: {} })],
     ["connection", () => { throw new TypeError("fetch failed"); }],
     ["timeout", () => { throw new DOMException("timed out", "TimeoutError"); }],
     ["unreadable", () => ({ status: 200, body: "<html>" })],
-    ["no items", () => ok({ state: "s9" })],
+    ["no items", () => ok({})],
   ];
   for (const [name, fail] of failures) {
     const errors = [];
     const { client: c } = client({ http: fakeHttp(fail), onError: (f) => errors.push(f) });
     const s = session(c);
-    assert.deepEqual(await s.context({ state: "s1" }), { immediate: [], conditional: [], text: "", state: "s1", traceId: null }, name);
-    assert.equal((await s.context()).state, null, name);
-    assert.deepEqual(errors.map((e) => e.endpoint), ["context", "context"], name);
+    assert.deepEqual(await s.context(), { immediate: [], conditional: [], text: "", traceId: null }, name);
+    assert.deepEqual(errors.map((e) => e.endpoint), ["context"], name);
   }
 });
 
-test("with nothing published, Act changes nothing: empty text, Appcues' state, the tool's answer passed on, no other request", async () => {
-  const http = fakeHttp((call) => (call.url.endsWith("/v1/agent/context") ? ok({ items: [], state: "s1" }) : ok({ text: "No context with that id.", is_error: true })));
+test("with nothing published, Act changes nothing: empty text, the tool's answer passed on, no other request", async () => {
+  const http = fakeHttp((call) => (call.url.endsWith("/v1/agent/context") ? ok({ items: [] }) : ok({ text: "No context with that id.", is_error: true })));
   const { client: c } = client({ http });
   const s = session(c);
-  const context = await s.context({ state: "s0" });
-  assert.deepEqual([context.immediate, context.conditional, context.text, context.state], [[], [], "", "s1"]);
+  const context = await s.context();
+  assert.deepEqual([context.immediate, context.conditional, context.text], [[], [], ""]);
   assert.deepEqual(await s.handleToolCall({ action: "load", experience_id: "x" }), { text: "No context with that id.", isError: true });
   await c.flush();
   assert.deepEqual([of(http.calls, "context").length, of(http.calls, "tool").length, http.calls.length], [1, 1, 2]);
 });
 
-test("a 200 with state null, or none, returns state null", async () => {
-  const answers = [ok({ items: [], state: null }), ok({ items: [] })];
-  const { client: c } = client({ http: fakeHttp(() => answers.shift()) });
-  const s = session(c);
-  assert.equal((await s.context({ state: "s1" })).state, null);
-  assert.equal((await s.context({ state: "s1" })).state, null);
+test("context retries once, with the same request_id, after a connection error or a 5xx; another call has a new one", async () => {
+  const lost = [
+    ["500", () => ({ status: 500, body: {} })],
+    ["503", () => ({ status: 503, body: {} })],
+    ["connection", () => { throw new TypeError("fetch failed"); }],
+  ];
+  for (const [name, fail] of lost) {
+    const errors = [];
+    const answers = [fail, () => ok({ items: [{ id: "A", type: "immediate", body: "Body A" }] }), () => ok({ items: [] })];
+    const { http, client: c } = client({ http: fakeHttp(() => answers.shift()()), onError: (f) => errors.push(f) });
+    const s = session(c);
+    assert.deepEqual((await s.context({ properties: { plan: "pro" } })).immediate, [{ id: "A", body: "Body A" }], name);
+    await s.context();
+    const [first, retry, next] = http.calls.map((call) => call.body);
+    assert.match(first.request_id, UUID, name);
+    assert.deepEqual(retry, first, name);
+    assert.notEqual(next.request_id, first.request_id, name);
+    assert.deepEqual(errors, [], name);
+  }
 });
 
-test("one request per call, whatever happens", async () => {
-  for (const answer of [() => ({ status: 500, body: {} }), () => ({ status: 503, body: {} }), () => ({ status: 429, body: {} }), () => { throw new DOMException("t", "TimeoutError"); }]) {
+test("a context retry that fails too tells onError once, of the retry, and the next call has a new request_id", async () => {
+  const errors = [];
+  const statuses = [500, 401, 502, 503];
+  const { http, client: c } = client({ http: fakeHttp(() => ({ status: statuses.shift(), body: {} })), onError: (f) => errors.push(f) });
+  const s = session(c);
+  assert.equal((await s.context()).text, "");
+  assert.equal((await s.context()).text, "");
+  assert.deepEqual(errors.map(({ endpoint, status }) => [endpoint, status]), [["context", 401], ["context", 503]]);
+  const ids = http.calls.map((call) => call.body.request_id);
+  assert.deepEqual(ids, [ids[0], ids[0], ids[2], ids[2]]);
+  assert.notEqual(ids[0], ids[2]);
+});
+
+test("context isn't retried after a timeout, a 4xx or a 200 it can't read, nor a tool call after anything", async () => {
+  const timeout = () => { throw new DOMException("t", "TimeoutError"); };
+  for (const answer of [timeout, () => ({ status: 400, body: {} }), () => ({ status: 401, body: {} }), () => ({ status: 429, body: {} }), () => ({ status: 200, body: "<html>" }), () => ok({})]) {
     const { http, client: c } = client({ http: fakeHttp(answer), onError: () => {} });
-    const s = session(c);
-    assert.deepEqual(await s.handleToolCall({ action: "track" }), UNAVAILABLE);
-    await s.context();
-    assert.equal(of(http.calls, "tool").length, 1);
-    assert.equal(of(http.calls, "context").length, 1);
+    await session(c).context();
+    assert.equal(http.calls.length, 1, String(answer));
   }
+  for (const answer of [() => ({ status: 500, body: {} }), () => ({ status: 503, body: {} }), () => ({ status: 429, body: {} }), timeout]) {
+    const { http, client: c } = client({ http: fakeHttp(answer), onError: () => {} });
+    assert.deepEqual(await session(c).handleToolCall({ action: "track" }), UNAVAILABLE);
+    assert.equal(http.calls.length, 1);
+  }
+});
+
+test("a slow failure and the retry after it share timeoutMs", async () => {
+  const errors = [];
+  let calls = 0;
+  const http = fakeHttp(() => (++calls === 1 ? new Promise((resolve) => setTimeout(() => resolve({ status: 500, body: {} }), 200)) : new Promise(() => {})));
+  const { client: c } = client({ http, timeoutMs: 300, onError: (f) => errors.push(f) });
+  const started = performance.now();
+  assert.equal((await session(c).context()).text, "");
+  const took = performance.now() - started;
+  assert.ok(took >= 290 && took < 400, `took ${took} ms`);
+  assert.equal(calls, 2);
+  assert.deepEqual(errors.map((e) => [e.endpoint, e.error.name]), [["context", "TimeoutError"]]);
+});
+
+test("a context call that can't make its request_id fails open", async (t) => {
+  t.mock.method(crypto, "randomUUID", () => { throw new Error("no random source"); });
+  const errors = [];
+  const { http, client: c } = client({ onError: (f) => errors.push(f) });
+  assert.deepEqual(await session(c).context(), { immediate: [], conditional: [], text: "", traceId: null });
+  assert.deepEqual(errors.map((e) => [e.endpoint, e.error.message]), [["context", "no random source"]]);
+  assert.equal(http.calls.length, 0);
 });
 
 test("a fetch that never answers gives the fail-open result at the timeout", async (t) => {
@@ -1090,7 +1135,7 @@ test("a fetch that never answers gives the fail-open result at the timeout", asy
   assert.equal(settled, null);
   await tick(t, 1);
   await pending;
-  assert.deepEqual([settled[0].text, settled[0].state], ["", null]);
+  assert.equal(settled[0].text, "");
   assert.deepEqual(settled[1], UNAVAILABLE);
   assert.deepEqual(errors.map((e) => [e.endpoint, e.error.name]).sort(), [["context", "TimeoutError"], ["tool", "TimeoutError"]]);
 });
@@ -1373,12 +1418,11 @@ test("the SDK never reads or sets the all-signal OTLP variables, and the README 
   assert.ok(!/OTEL_EXPORTER_OTLP_(HEADERS|ENDPOINT|PROTOCOL)\b/.test(readme));
 });
 
-test("README shows flush for serverless, passing state, the session per request, and that the key is for servers only", () => {
+test("README shows flush for serverless, the session per request, and that the key is for servers only", () => {
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   assert.match(readme, /await client\.flush\(\)/);
-  assert.match(readme, /context\(\{ state/);
   assert.match(readme, /client\.session\(/);
-  assert.doesNotMatch(readme, /stateStore|updateProfile|keep the session/);
+  assert.doesNotMatch(readme, /updateProfile|keep the session/);
   assert.match(readme, /server/);
 });
 

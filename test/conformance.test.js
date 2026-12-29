@@ -33,6 +33,9 @@ const VOLATILE = {
 // A write's `timestamp` is integer Unix milliseconds, taken at the call. Any other value (seconds,
 // a float, a string) is left as it is, so it fails the comparison.
 const isTimestamp = (value) => Number.isInteger(value) && value > 1e12 && value < 1e14;
+// A context call's id must be a UUID (version 4, in lowercase); anything else is left as it is, so it
+// fails the comparison.
+const isRequestId = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 const ID_KEYS = [
   "trace_id",
   "span_id",
@@ -46,7 +49,7 @@ const ID_KEYS = [
 ];
 const LONG_BYTES = 1024;
 const DEFAULT_RESPONSES = {
-  context: { status: 200, body: { items: [], state: null } },
+  context: { status: 200, body: { items: [] } },
   tool: { status: 200, body: { text: "ok", is_error: false } },
   identify: { status: 200, body: { ok: true } },
   group: { status: 200, body: { ok: true } },
@@ -120,9 +123,15 @@ function normalizer(known) {
     if (!symbols.has(id)) symbols.set(id, `<id:${symbols.size + 1}>`);
     return symbols.get(id);
   };
+  const requestIds = [];
+  const requestId = (id) => {
+    if (!requestIds.includes(id)) requestIds.push(id);
+    return `<request_id:${requestIds.indexOf(id) + 1}>`;
+  };
   const walk = (value, key) => {
     if (Object.hasOwn(VOLATILE, key) && value != null) return VOLATILE[key];
     if (key === "timestamp" && isTimestamp(value)) return "<time>";
+    if (key === "request_id" && isRequestId(value)) return requestId(value);
     if (ID_KEYS.includes(key) && typeof value === "string") return symbol(value);
     // A traceparent the SDK makes must be a whole version-00 header; anything else is left as it is,
     // so it fails the comparison.
@@ -196,6 +205,7 @@ async function run(testCase) {
     sent.push({ endpoint, path, headers: kept, body: JSON.parse(init.body) });
     const response = scripts[endpoint].shift() ?? DEFAULT_RESPONSES[endpoint];
     if (response.timeout) throw new DOMException("timed out", "TimeoutError");
+    if (response.connection_error) throw new TypeError("fetch failed");
     // A status that can't carry a body (204, 205, 304) gets none.
     const body = [204, 205, 304].includes(response.status) ? null : "raw" in response ? response.raw : JSON.stringify(response.body);
     return new Response(body, { status: response.status });
@@ -245,8 +255,8 @@ async function run(testCase) {
         });
         return null;
       case "context": {
-        const out = await session.context({ state: step.state, url: step.url, properties: step.properties, traceparent: step.traceparent });
-        return { immediate: out.immediate, conditional: out.conditional, text: out.text, state: out.state, trace_id: out.traceId };
+        const out = await session.context({ url: step.url, properties: step.properties, traceparent: step.traceparent });
+        return { immediate: out.immediate, conditional: out.conditional, text: out.text, trace_id: out.traceId };
       }
       case "handle_tool_call": {
         const out = await session.handleToolCall(step.arguments, { attributes: step.attributes, traceparent: step.traceparent });

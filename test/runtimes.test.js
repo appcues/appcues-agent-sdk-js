@@ -23,7 +23,7 @@ const server = createServer((req, res) => {
     const body = req.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw;
     received.push({ path: req.url, body: body.toString("latin1") });
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(req.url === "/v1/agent/context" ? JSON.stringify({ items: [{ id: "A", type: "immediate", body: "Body A" }], state: "s1" }) : "");
+    res.end(req.url === "/v1/agent/context" ? JSON.stringify({ items: [{ id: "A", type: "immediate", body: "Body A" }] }) : "");
   });
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

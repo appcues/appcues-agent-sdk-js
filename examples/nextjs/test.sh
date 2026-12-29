@@ -86,8 +86,8 @@ bad=$(curl -s -o /dev/null -w '%{http_code}' -X POST "localhost:$PORT/api/chat" 
   -d '{"userId":7,"conversationId":"c2","message":"Hi"}')
 [ "$bad" = 400 ] || { echo "FAIL nextjs: a numeric userId got $bad, not 400"; exit 1; }
 chat c2 "Hi again" > /dev/null || { echo "FAIL nextjs: the conversation after a bad request didn't answer"; exit 1; }
-# A stalled model stream times out, and the conversation answers again. Appcues' state and the
-# context's text were saved when context returned: the next turn is given no item twice, and the
+# A stalled model stream times out, and the conversation answers again. The
+# context's text was saved when context returned: the next turn is given no item twice, and the
 # model still has the text.
 hung=$(curl -sN --max-time 10 -X POST "localhost:$PORT/api/chat" -H 'content-type: application/json' \
   -d '{"userId":"example-user","conversationId":"c3","message":"Please hang"}' | read_answer) || { echo "FAIL nextjs: the timed-out stream didn't end with a finish part"; exit 1; }
@@ -95,7 +95,7 @@ grep -q '^answer error: ' <<< "$hung" || { echo "FAIL nextjs: the timed-out stre
 if grep -q '^answer id: ' <<< "$hung"; then echo "FAIL nextjs: the timed-out stream gave an answer id"; exit 1; fi
 after=$(chat c3 "Hello after the timeout") || { echo "FAIL nextjs: the conversation after a timed-out turn didn't answer"; exit 1; }
 gave=$(grep -F "context gave" "$log" | tail -2 | tr '\n' ' ')
-[ "$gave" = "[stub] context gave 2 items [stub] context gave 0 items " ] || { echo "FAIL nextjs: the timed-out turn lost Appcues' state ($gave)"; exit 1; }
+[ "$gave" = "[stub] context gave 2 items [stub] context gave 0 items " ] || { echo "FAIL nextjs: Appcues' items weren't given once ($gave)"; exit 1; }
 grep -qF "answering with Appcues context" <<< "$after" || { echo "FAIL nextjs: the timed-out turn lost the context's text"; exit 1; }
 # A stream that fails partway sends partial text, then says it failed, with no answer id: the
 # answer isn't saved, and the conversation answers again.

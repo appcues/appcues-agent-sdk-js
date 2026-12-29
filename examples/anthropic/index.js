@@ -65,23 +65,21 @@ const tools = [appcuesTool, checkHours].map(({ name, description, inputSchema })
 const MAX_STEPS = 5;
 
 // The conversation, as a server app would save it with its conversation record: the messages,
-// Appcues' state, whether its first turn has run, the context's text a failed turn couldn't keep, and each answer with the trace it
-// came from, for rating it later.
-const conversation = { messages: [], state: null, started: false, unkept: "", answers: [] };
+// whether its first turn has run, the context's text a failed turn couldn't keep, and each answer
+// with the trace it came from, for rating it later.
+const conversation = { messages: [], started: false, unkept: "", answers: [] };
 
 async function chat(message) {
   // Listen: each message is a turn, traced under one span.
   return session.withTurn({ input: message }, async (turn) => {
-    // Act: what Appcues has for this user now. Pass the state from the last turn and keep
-    // the new one now: Appcues gives each item once, so a turn that fails mustn't lose it. The
-    // context's text goes into the conversation on this turn, so later turns still have it: as a
+    // Act: what Appcues has for this user now. Appcues gives each item once, so a turn that
+    // fails mustn't lose it. The context's text goes into the conversation on this turn, so later turns still have it: as a
     // system message right after the user's, which only the app can write, with any text an
     // earlier turn couldn't keep. (Claude Sonnet 5 and older models refuse a system message in
     // `messages`; there, add the text to the user's message.)
     const properties = conversation.started ? undefined : PROPERTIES;
     conversation.started = true;
-    const context = await session.context({ state: conversation.state, properties });
-    conversation.state = context.state;
+    const context = await session.context({ properties });
     const text = [conversation.unkept, context.text].filter(Boolean).join("\n\n");
     conversation.unkept = "";
     conversation.messages.push({ role: "user", content: message });

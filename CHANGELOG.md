@@ -6,6 +6,10 @@ Changes to event names or attribute names are breaking changes for Appcues analy
 
 ## Unreleased
 
+- **Needs Appcues' API with `request_id` support live** (the change that makes it remember what each conversation was given). Before that, every turn is given the items again.
+- **Breaking: `session.context()` no longer takes or returns `state`.** Delete it from your calls, and delete anything you stored: Appcues remembers what each conversation was given. In JavaScript, code that still uses it doesn't fail: the option is ignored and `context.state` is `undefined`, so code that takes an empty `state` to mean the first turn is now wrong, as it is empty on every turn (TypeScript reports most uses).
+- `session.context()` sends a new `request_id` with each call and retries once, with the same one, after a connection error or a 5xx, so a lost answer's items still arrive and are counted once. `timeoutMs` is still the most a call waits, the retry included; a timeout isn't retried. `onError` hears once, only if the retry fails too.
+
 ## 0.1.0 (2026-12-11)
 
 - First public release: identify, group, track and score, session context and the context tool, and Listen tracing through OpenTelemetry. See the [README](README.md).

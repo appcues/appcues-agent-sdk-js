@@ -71,19 +71,17 @@ const tools = [appcuesTool, checkHours].map(({ name, description, inputSchema })
 const MAX_STEPS = 5;
 
 // The conversation, as a server app would save it with its conversation record: the Responses API
-// input items, Appcues' state, whether its first turn has run, and each answer with the trace it came from, for rating it later.
-const conversation = { input: [], state: null, started: false, answers: [] };
+// input items, whether its first turn has run, and each answer with the trace it came from, for rating it later.
+const conversation = { input: [], started: false, answers: [] };
 
 async function chat(message) {
   // Listen: each message is a turn, traced under one span.
   return session.withTurn({ input: message }, async (turn) => {
-    // Act: what Appcues has for this user now. Pass the state from the last turn and keep
-    // the new one; the context's text goes into the conversation on this turn, as a developer
-    // message, so later turns still have it (Appcues gives each item once).
+    // Act: what Appcues has for this user now. The context's text goes into the
+    // conversation on this turn, as a developer message, so later turns still have it (Appcues gives each item once).
     const properties = conversation.started ? undefined : PROPERTIES;
     conversation.started = true;
-    const context = await session.context({ state: conversation.state, properties });
-    conversation.state = context.state;
+    const context = await session.context({ properties });
     if (context.text) conversation.input.push({ role: "developer", content: context.text });
 
     conversation.input.push({ role: "user", content: message });

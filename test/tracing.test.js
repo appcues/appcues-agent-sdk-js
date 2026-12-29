@@ -1268,7 +1268,7 @@ test("a write made by turn.waitUntil() work and still unsent at shutdown's deadl
 
 test("context() with no trace id in the answer gives the trace of the traceparent passed, else the active span's", async (t) => {
   const { app } = twoApps(t);
-  const answer = async () => new Response(JSON.stringify({ items: [], state: "s2" }), { status: 200, headers: { "content-type": "application/json" } });
+  const answer = async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } });
   const session = makeClient({ fetch: answer }).session("user-1", { sessionId: "s-1" });
   const detached = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
   await app.startActiveSpan("request", async (span) => {
